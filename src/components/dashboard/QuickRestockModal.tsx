@@ -1,0 +1,255 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { X, Truck, Check } from "lucide-react";
+import { CalculatedMedicineState, ChannelType } from "@/lib/types";
+import { logRestockAction } from "@/app/actions";
+import { format, addDays } from "date-fns";
+import { safeParseDate } from "@/lib/calculations";
+
+interface QuickRestockModalProps {
+  item: CalculatedMedicineState;
+  onClose: () => void;
+  onSuccess?: () => void;
+}
+
+export function QuickRestockModal({ item, onClose, onSuccess }: QuickRestockModalProps) {
+  const [isPending, startTransition] = useTransition();
+  const [channel, setChannel] = useState<ChannelType>(
+    item.recommended_channel !== "none" ? (item.recommended_channel as ChannelType) : "online_bulk"
+  );
+  const unitsPerPack = item.medicine.units_per_pack || 1;
+  const [mode, setMode] = useState<"packs" | "units">(unitsPerPack > 1 ? "packs" : "units");
+  const [packCount, setPackCount] = useState<number>(1);
+  const [looseUnits, setLooseUnits] = useState<number>(unitsPerPack > 1 ? unitsPerPack : 30);
+  const [orderedDate, setOrderedDate] = useState<string>(format(new Date(), "yyyy-MM-dd"));
+  const [isReceived, setIsReceived] = useState<boolean>(false);
+  const [cost, setCost] = useState<string>("");
+  const [notes, setNotes] = useState<string>("");
+
+  const calculatedTotalUnits =
+    mode === "packs" ? (packCount || 0) * unitsPerPack : looseUnits || 0;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (calculatedTotalUnits <= 0) return;
+
+    startTransition(async () => {
+      const channelDeadline = item.deadlines.find((d) => d.channel === channel);
+      const leadDays = channelDeadline ? channelDeadline.lead_time_max : (channel === "online_bulk" ? 7 : channel === "specialty_online" ? 5 : 0);
+      const expectedEta = format(addDays(safeParseDate(orderedDate), leadDays), "yyyy-MM-dd");
+      await logRestockAction({
+        medicine_id: item.medicine.id,
+        channel,
+        pack_count: mode === "packs" ? packCount : null,
+        units_per_pack: unitsPerPack,
+        quantity_added: calculatedTotalUnits,
+        ordered_date: orderedDate,
+        expected_arrival_date: !isReceived ? expectedEta : null,
+        received_date: isReceived ? orderedDate : null,
+        cost: cost ? parseFloat(cost) : null,
+        notes: notes || null,
+      });
+      if (onSuccess) onSuccess();
+      onClose();
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-in fade-in duration-200">
+      <div className="liquid-glass-panel rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden border border-white/15 animate-spring-in">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between p-6 border-b border-white/10 bg-white/[0.02]">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-2xl bg-[#ff385c]/15 text-[#ff4d6d] border border-[#ff385c]/30">
+              <Truck className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white tracking-tight">Log Restock Order</h2>
+              <p className="text-[13px] text-[#94a3b8]">
+                {item.medicine.name} {item.medicine.strength && `(${item.medicine.strength})`}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-[#94a3b8] hover:text-white p-2 rounded-full hover:bg-white/10 transition-colors spring-tap"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {/* Channel Selector */}
+          <div>
+            <label className="block text-[12px] font-bold text-[#cbd5e1] uppercase tracking-wider mb-2">
+              Purchase Channel
+            </label>
+            <div className="grid grid-cols-3 gap-2.5">
+              {[
+                { id: "online_bulk", label: "Online Bulk", desc: "7–10d lead" },
+                { id: "specialty_online", label: "Specialty Online", desc: "3–5d lead" },
+                { id: "offline", label: "Local Chemist", desc: "0–1d lead" },
+              ].map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setChannel(c.id as ChannelType)}
+                  className={`p-3 rounded-2xl border text-left transition-all text-xs spring-tap ${
+                    channel === c.id
+                      ? "border-[#ff385c] bg-[#ff385c]/15 text-white ring-1 ring-[#ff385c]/40 shadow-lg shadow-[#ff385c]/10"
+                      : "border-white/10 bg-white/[0.03] text-[#94a3b8] hover:border-white/20"
+                  }`}
+                >
+                  <div className="font-bold text-white">{c.label}</div>
+                  <div className="text-[11px] text-[#94a3b8] mt-0.5">{c.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Quantity Mode */}
+          {unitsPerPack > 1 && (
+            <div className="flex items-center justify-between text-xs bg-black/40 p-1 rounded-2xl border border-white/10">
+              <button
+                type="button"
+                onClick={() => setMode("packs")}
+                className={`flex-1 py-1.5 rounded-xl font-semibold transition-all spring-tap ${
+                  mode === "packs" ? "bg-white/20 text-white shadow-sm" : "text-[#94a3b8]"
+                }`}
+              >
+                By Packs ({unitsPerPack} {item.medicine.unit_label}/pack)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("units")}
+                className={`flex-1 py-1.5 rounded-xl font-semibold transition-all spring-tap ${
+                  mode === "units" ? "bg-white/20 text-white shadow-sm" : "text-[#94a3b8]"
+                }`}
+              >
+                By Loose Units ({item.medicine.unit_label})
+              </button>
+            </div>
+          )}
+
+          {/* Quantity Input */}
+          <div className="grid grid-cols-2 gap-3">
+            {mode === "packs" && unitsPerPack > 1 ? (
+              <div>
+                <label className="block text-[12px] font-bold text-[#cbd5e1] mb-1">
+                  Number of Packs
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={packCount}
+                  onChange={(e) => setPackCount(parseInt(e.target.value) || 0)}
+                  className="w-full liquid-glass-input rounded-2xl px-4 py-2.5 text-sm text-white font-mono"
+                  required
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-[12px] font-bold text-[#cbd5e1] mb-1">
+                  Total {item.medicine.unit_label}
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={looseUnits}
+                  onChange={(e) => setLooseUnits(parseInt(e.target.value) || 0)}
+                  className="w-full liquid-glass-input rounded-2xl px-4 py-2.5 text-sm text-white font-mono"
+                  required
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[12px] font-bold text-[#cbd5e1] mb-1">Order Date</label>
+              <input
+                type="date"
+                value={orderedDate}
+                onChange={(e) => setOrderedDate(e.target.value)}
+                className="w-full liquid-glass-input rounded-2xl px-4 py-2.5 text-sm text-white font-mono"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between text-xs">
+            <span className="text-[#94a3b8] font-medium">Total Adding:</span>
+            <span className="font-mono font-bold text-white text-sm">
+              +{calculatedTotalUnits} {item.medicine.unit_label}
+            </span>
+          </div>
+
+          {/* Delivery Status Toggle */}
+          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-white/[0.04] border border-white/10">
+            <div>
+              <span className="text-xs font-bold text-white block">Delivered / In Hand?</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsReceived(!isReceived)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                isReceived ? "bg-[#ff385c]" : "bg-white/20"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  isReceived ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Cost & Notes */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[12px] font-bold text-[#cbd5e1] mb-1">Cost (₹ Optional)</label>
+              <input
+                type="number"
+                step="0.01"
+                placeholder="240.00"
+                value={cost}
+                onChange={(e) => setCost(e.target.value)}
+                className="w-full liquid-glass-input rounded-2xl px-4 py-2 text-sm text-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-bold text-[#cbd5e1] mb-1">Notes / Order ID</label>
+              <input
+                type="text"
+                placeholder="Order #98421"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full liquid-glass-input rounded-2xl px-4 py-2 text-sm text-white"
+              />
+            </div>
+          </div>
+
+          {/* Submit */}
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2.5 text-xs font-semibold text-[#94a3b8] hover:text-white rounded-full transition-colors spring-tap"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isPending || calculatedTotalUnits <= 0}
+              className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-semibold liquid-btn-primary rounded-full shadow-md transition-all spring-tap disabled:opacity-50"
+            >
+              <Check className="h-4 w-4 stroke-[2.5]" />
+              <span>{isPending ? "Saving..." : "Confirm Restock"}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,11 @@
+{
+  "git": {
+    "deploymentEnabled": false
+  },
+  "crons": [
+    {
+      "path": "/api/cron/daily-digest",
+      "schedule": "30 2 * * *"
+    }
+  ]
+}
